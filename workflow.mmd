@@ -5,13 +5,24 @@ config:
 ---
 graph TD;
 	__start__([<p>__start__</p>]):::first
-	model(model)
-	tools(tools<hr/><small><em>__tools = search_knowledge_base, search_web</em></small>)
+	route(route)
+	kb_search(kb_search)
+	web_search(web_search)
+	generate(generate)
+	verify(verify)
+	revise(revise)
 	__end__([<p>__end__</p>]):::last
-	__start__ --> model;
-	model -.-> __end__;
-	model -.-> tools;
-	tools -.-> model;
+	__start__ --> route;
+	generate -.-> __end__;
+	generate -.-> verify;
+	kb_search --> generate;
+	route -.-> generate;
+	route -.-> kb_search;
+	route -.-> web_search;
+	verify -.-> __end__;
+	verify -.-> revise;
+	web_search --> generate;
+	revise --> __end__;
 	classDef default fill:#f2f0ff,line-height:1.2
 	classDef first fill-opacity:0
 	classDef last fill:#bfb6fc
