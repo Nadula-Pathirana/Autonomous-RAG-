@@ -76,3 +76,42 @@ def test_stream_agent_yields_tokens_then_done(monkeypatch):
     assert [e["text"] for e in events if e["event"] == "token"] == ["Hel", "lo"]
     assert events[-1]["event"] == "done"
     assert events[-1]["result"].answer == "Hello"
+
+
+def test_stream_agent_emits_answer_ready_before_verify_and_streams_revise(monkeypatch):
+    from types import SimpleNamespace
+
+    patch_searches(monkeypatch)
+    monkeypatch.setattr(
+        agent, "route_question",
+        lambda q, h, u=None: RouteDecision(route="KB_ONLY", kb_query="returns"),
+    )
+
+    roles_streamed = []
+
+    def fake_stream(messages, usage=None, role="answer"):
+        roles_streamed.append(role)
+        if role == "revise":
+            yield "Returns within "
+            yield "14 days."
+        else:
+            yield "Returns within 14 days and free gift."
+
+    verify_roles = []
+
+    def fake_invoke(messages, usage=None, role="answer"):
+        verify_roles.append(role)
+        return SimpleNamespace(content='{"unsupported_claims": ["free gift"]}')
+
+    monkeypatch.setattr(agent, "stream_llm", fake_stream)
+    monkeypatch.setattr(agent, "invoke_llm", fake_invoke)
+
+    events = list(agent.stream_agent("what is the return window?"))
+    kinds = [e["event"] for e in events]
+
+    assert "answer_ready" in kinds
+    assert kinds.index("answer_ready") < kinds.index("revise_token")
+    assert verify_roles == ["verify"]
+    assert roles_streamed == ["answer", "revise"]
+    assert events[-1]["event"] == "done"
+    assert events[-1]["result"].answer == "Returns within 14 days."

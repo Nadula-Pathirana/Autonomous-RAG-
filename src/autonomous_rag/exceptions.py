@@ -2,9 +2,17 @@ class DocumentProcessingError(Exception):
     """A PDF could not be read or processed. The message is safe to show to the user."""
 
 
+NON_TRANSIENT_QUOTA_MARKERS = (
+    "tokens per day", "(tpd)", "requests per day", "(rpd)",
+    "request too large", "exceed the enforced limit", "reduce max_tokens",
+)
+
+
 def is_transient(error: Exception) -> bool:
     """Is this a temporary problem that is worth retrying?"""
     text = str(error).lower()
+    if any(marker in text for marker in NON_TRANSIENT_QUOTA_MARKERS):
+        return False
     markers = (
         "429", "rate limit", "rate_limit", "quota", "resource_exhausted",
         "timeout", "timed out", "temporarily", "overloaded",

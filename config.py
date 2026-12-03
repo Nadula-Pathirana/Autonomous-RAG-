@@ -43,7 +43,7 @@ MAX_UPLOAD_MB = 20            # reject bigger PDFs
 MAX_QUESTION_CHARS = 1000     # limit question length
 EMBED_BATCH_SIZE = 50         # chunks sent to the embedding API at a time
 RETRY_ATTEMPTS = 3            # tries for temporary failures (rate limits, timeouts)
-RETRY_BASE_DELAY = 2          # seconds; doubles after each failed try
+RETRY_BASE_DELAY = 0.5        # seconds; doubles after each failed try
 ENABLE_STREAMING = True       # show the answer as it is written
 
 # --- Logging (NEW) ---
@@ -73,7 +73,12 @@ ROUTER_MODEL = "qwen/qwen3.8-27b"             # "" = use GROQ_MODEL. A small, fa
 ROUTER_MAX_TOKENS = 200       # the router only writes a tiny JSON object
 ROUTER_HISTORY_MESSAGES = 3
 ROUTER_REASONING_EFFORT = None   # e.g. "none"; ONLY set after testing (Section 11)
-ANSWER_REASONING_EFFORT = "medium"   # e.g. "low";  ONLY set after testing (Section 11)
+ANSWER_REASONING_EFFORT = "low"      # reduced from "medium" for faster TTFT and lower OTPM usage
+ANSWER_MAX_TOKENS = 800              # cap answer length to stay under Groq OTPM limits
+VERIFY_REASONING_EFFORT = "none"     # fact-checker outputs a small JSON list; no deep CoT needed
+VERIFY_MAX_TOKENS = 256
+REVISE_REASONING_EFFORT = "none"     # rewrite edits existing text against evidence
+REVISE_MAX_TOKENS = 800
 
 # --- Grounding (V7) ---
 VERIFY_MODE = "after"           # "off" = no extra LLM check, "after" = check AFTER the answer is shown
