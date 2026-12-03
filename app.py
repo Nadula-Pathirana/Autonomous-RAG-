@@ -158,9 +158,16 @@ def ingest_file(file) -> None:
         discard_upload(name, path)
 
 
-def answer_with_streaming(placeholder, question: str, history: list[dict]):
-    """Show the answer token by token. Returns the final AgentResult."""
-    text, result, last_draw = "", None, 0.0
+def answer_with_streaming(
+    placeholder,
+    details_placeholder,
+    status_placeholder,
+    question: str,
+    history: list[dict],
+    show_steps: bool,
+):
+    """Show the answer token by token, rendering sources/steps as soon as the answer finishes."""
+    text, result, last_draw, answer_shown = "", None, 0.0, False
     placeholder.markdown("_Thinking..._")
 
     for event in stream_agent(question, history):
@@ -171,16 +178,28 @@ def answer_with_streaming(placeholder, question: str, history: list[dict]):
             if now - last_draw >= 0.03:                      # redraw at most ~30x per second
                 placeholder.markdown(safe_markdown(text) + "▌")
                 last_draw = now
+        elif kind == "answer_ready":
+            answer_shown = True
+            placeholder.markdown(safe_markdown(event["answer"]))
+            with details_placeholder.container():
+                render_sources(event.get("sources", []))
+                render_steps(event.get("steps", []), show_steps)
+        elif kind == "revise_token":
+            now = time.monotonic()
+            if now - last_draw >= 0.03:
+                placeholder.markdown(safe_markdown(event["text"]) + "▌")
+                last_draw = now
         elif kind == "tool":
             label = TOOL_LABELS.get(event["name"], event["name"])
             if not text:
                 placeholder.markdown(f"_Searching: {label}..._")
         elif kind == "status":
-            if text:
-                placeholder.markdown(safe_markdown(text) + f"\n\n_{event['text']}_")
+            if answer_shown or text:
+                status_placeholder.caption(f"_{event['text']}_")
             else:
                 placeholder.markdown(f"_{event['text']}_")
         elif kind == "done":
+            status_placeholder.empty()
             result = event["result"]
     return result
 
@@ -273,20 +292,27 @@ if question:
     # 3. Ask the agent, giving it the history
     with st.chat_message("assistant"):
         placeholder = st.empty()
-        answer, steps, sources, warnings, failed = "", [], [], [], False  
+        details_placeholder = st.empty()
+        status_placeholder = st.empty()
+        answer, steps, sources, warnings, failed = "", [], [], [], False
         try:
             if ENABLE_STREAMING:
-                result = answer_with_streaming(placeholder, question, history)
+                result = answer_with_streaming(
+                    placeholder, details_placeholder, status_placeholder,
+                    question, history, show_steps,
+                )
             else:
                 with st.spinner("Thinking..."):
                     result = run_agent(question, history)
             answer, steps, sources = result.answer, result.steps, result.sources
             warnings = result.warnings                                         # NEW
             placeholder.markdown(safe_markdown(answer))
-            render_sources(sources)
-            render_steps(steps, show_steps)
-            render_warnings(warnings)       
+            with details_placeholder.container():
+                render_sources(sources)
+                render_steps(steps, show_steps)
+                render_warnings(warnings)
         except Exception as error:
+            status_placeholder.empty()
             logger.exception("Agent failed | question=%r", question[:80])
             answer = friendly_error(error)
             failed = True

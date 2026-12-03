@@ -4,8 +4,9 @@ from functools import lru_cache
 from langchain_groq import ChatGroq
 
 from config import (
-    ANSWER_REASONING_EFFORT, GROQ_API_KEY, GROQ_FALLBACK_MODEL, GROQ_MODEL,
-    ROUTER_MAX_TOKENS, ROUTER_MODEL, ROUTER_REASONING_EFFORT,
+    ANSWER_MAX_TOKENS, ANSWER_REASONING_EFFORT, GROQ_API_KEY, GROQ_FALLBACK_MODEL,
+    GROQ_MODEL, REVISE_MAX_TOKENS, REVISE_REASONING_EFFORT, ROUTER_MAX_TOKENS,
+    ROUTER_MODEL, ROUTER_REASONING_EFFORT, VERIFY_MAX_TOKENS, VERIFY_REASONING_EFFORT,
 )
 from autonomous_rag.logger import get_logger
 from autonomous_rag.utils import ThinkFilter, as_text, with_retry
@@ -16,6 +17,7 @@ logger = get_logger("llm")
 FALLBACK_MARKERS = (
     "tool_use_failed", "model_not_found", "does not exist", "decommissioned",
     "404", "429", "rate limit", "rate_limit", "overloaded",
+    "request too large", "exceed the enforced limit",
     "502", "503", "timeout", "timed out",
 )
 
@@ -35,13 +37,18 @@ def get_llm(model_name: str = GROQ_MODEL, max_tokens=None, reasoning_effort=None
 
 def candidates(role: str = "answer") -> list[tuple]:
     """Models to try, in order, as (model, max_tokens, reasoning_effort) tuples."""
-    if role == "router":
-        chain = [(ROUTER_MODEL or GROQ_MODEL, ROUTER_MAX_TOKENS, ROUTER_REASONING_EFFORT)]
-    else:
-        chain = [(GROQ_MODEL, None, ANSWER_REASONING_EFFORT)]
+    role_settings = {
+        "router": (ROUTER_MODEL or GROQ_MODEL, ROUTER_MAX_TOKENS, ROUTER_REASONING_EFFORT),
+        "verify": (GROQ_MODEL, VERIFY_MAX_TOKENS, VERIFY_REASONING_EFFORT),
+        "revise": (GROQ_MODEL, REVISE_MAX_TOKENS, REVISE_REASONING_EFFORT),
+        "answer": (GROQ_MODEL, ANSWER_MAX_TOKENS, ANSWER_REASONING_EFFORT),
+    }
+    primary = role_settings.get(role, role_settings["answer"])
+    chain = [primary]
+    fallback_max = primary[1]
     for name, effort in ((GROQ_MODEL, ANSWER_REASONING_EFFORT), (GROQ_FALLBACK_MODEL, None)):
         if name and name not in [c[0] for c in chain]:
-            chain.append((name, None, effort))
+            chain.append((name, fallback_max, effort))
     return chain
 
 

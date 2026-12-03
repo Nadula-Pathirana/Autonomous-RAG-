@@ -18,7 +18,7 @@ from autonomous_rag.router import RouteDecision, route_question
 from autonomous_rag.sources import dedupe_sources, mark_cited
 from autonomous_rag.tools.knowledge_base import run_kb_search
 from autonomous_rag.tools.web_search import run_web_search
-from autonomous_rag.utils import Usage, as_text, extract_json, format_history, strip_think
+from autonomous_rag.utils import Usage, as_text, extract_json, format_history
 
 logger = get_logger("agent")
 
@@ -97,13 +97,20 @@ def _build_messages(question: str, history: list[dict], evidence: str) -> list[d
     return [{"role": "system", "content": system}, *history, {"role": "user", "content": user}]
 
 
+def _ensure_usage(usage: Usage, messages: list[dict], output_text: str) -> None:
+    """Estimate token counts when a streaming provider omits usage metadata."""
+    if usage.total_tokens == 0:
+        usage.input_tokens = sum(len(m["content"]) for m in messages) // 4
+        usage.output_tokens = len(output_text) // 4
+
+
 def _verify(answer: str, evidence: str, history: list[dict], usage: Usage) -> list[str]:
     """Return the claims in the answer that the evidence does NOT support."""
     prompt = VERIFY_PROMPT.format(
         evidence=evidence, history=format_history(history, limit=6, chars=500), answer=answer
     )
     try:
-        response = invoke_llm([{"role": "user", "content": prompt}], usage)
+        response = invoke_llm([{"role": "user", "content": prompt}], usage, role="verify")
         claims = extract_json(as_text(response.content)).get("unsupported_claims") or []
     except Exception:
         logger.warning("verification failed; keeping the answer as it is", exc_info=True)
@@ -166,9 +173,14 @@ def generate_node(state):
         text = "I couldn't produce an answer. Please try again."
         write({"event": "token", "text": text})
 
-    if usage.total_tokens == 0:                  # provider sent no usage while streaming:
-        usage.input_tokens = sum(len(m["content"]) for m in messages) // 4   # estimate,
-        usage.output_tokens = len(text) // 4                                 # ~4 chars/token
+    _ensure_usage(usage, messages, text)
+
+    write({
+        "event": "answer_ready",
+        "answer": text,
+        "sources": mark_cited(dedupe_sources(state.get("sources", [])), text),
+        "steps": state.get("steps", []),
+    })
 
     return {
         "answer": text,
@@ -188,6 +200,8 @@ def verify_node(state):
 
 @timed("revise")
 def revise_node(state):
+    write = get_stream_writer()
+    write({"event": "status", "text": "Refining unsupported claims..."})
     usage = Usage()
     logger.warning("unsupported claims removed: %s", state["claims"])
     prompt = REWRITE_PROMPT.format(
@@ -195,12 +209,20 @@ def revise_node(state):
         answer=state["answer"],
         claims="\n".join(f"- {c}" for c in state["claims"]),
     )
-    answer = state["answer"]
+    messages = [{"role": "user", "content": prompt}]
+    revised = ""
     try:
-        response = invoke_llm([{"role": "user", "content": prompt}], usage)
-        answer = strip_think(as_text(response.content)) or answer
+        for piece in stream_llm(messages, usage, role="revise"):
+            if not revised:
+                piece = piece.lstrip()
+                if not piece:
+                    continue
+            revised += piece
+            write({"event": "revise_token", "text": revised})
     except Exception:
         logger.warning("rewrite failed; keeping the original answer", exc_info=True)
+    answer = revised or state["answer"]
+    _ensure_usage(usage, messages, answer)
     return {"answer": answer, "usage": {"revise": usage.as_dict()}}
 
 
